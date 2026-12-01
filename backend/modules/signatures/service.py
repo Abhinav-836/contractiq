@@ -225,6 +225,7 @@ async def get_certificate(db: AsyncSession, ctx: WorkspaceContext, envelope_id: 
 
 async def _signed_copy(db: AsyncSession, envelope: SignatureEnvelope, ctx: Optional[WorkspaceContext]) -> tuple[bytes, str]:
     from modules.signatures.pdf import build_signed_pdf, signed_filename
+    from modules.signatures.seal import seal_pdf
 
     if envelope.status != "completed":
         raise HTTPException(409, "The signed copy is available once everyone has signed")
@@ -233,7 +234,11 @@ async def _signed_copy(db: AsyncSession, envelope: SignatureEnvelope, ctx: Optio
     if data is None or hashlib.sha256(data).hexdigest() != envelope.document_sha256:
         raise HTTPException(409, "The original document is no longer available, so a signed copy can't be made")
     record = (await _serialize(db, [envelope], ctx, with_events=True))[0]
-    return build_signed_pdf(record, data), signed_filename(envelope.document_filename)
+    # Sealed copy when possible; if sealing fails, the plain copy (whose certificate
+    # page then doesn't mention a seal).
+    sealed = await seal_pdf(build_signed_pdf(record, data, sealed=True))
+    pdf = sealed if sealed is not None else build_signed_pdf(record, data)
+    return pdf, signed_filename(envelope.document_filename)
 
 
 async def signed_copy_for_email(db: AsyncSession, envelope_id: str) -> Optional[tuple[bytes, str]]:

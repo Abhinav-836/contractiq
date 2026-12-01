@@ -102,7 +102,7 @@ def _fields(rows, widths) -> Table:
     return t
 
 
-def certificate_pdf(env: dict, original_note: Optional[str]) -> bytes:
+def certificate_pdf(env: dict, original_note: Optional[str], sealed: bool = False) -> bytes:
     """The certificate pages on their own."""
     buf = io.BytesIO()
     width = A4[0] - 40 * mm
@@ -201,6 +201,17 @@ def certificate_pdf(env: dict, original_note: Optional[str]) -> bytes:
             "small",
         ),
     ]
+    if sealed:
+        story += [
+            Spacer(1, 6),
+            _p(
+                "ContractIQ also seals this whole PDF with a digital signature and, when the timestamp service answers, a "
+                "trusted RFC 3161 timestamp. Open the signature panel in your PDF reader: it shows whether the file has "
+                "changed since it was sealed. The seal is ContractIQ's own, so a reader may list it as not yet trusted; "
+                "the check that the file is unchanged still works.",
+                "small",
+            ),
+        ]
 
     def footer(c: canvas.Canvas, d):
         c.saveState()
@@ -240,7 +251,7 @@ def _stamp(page_width: float, page_height: float, text: str) -> PdfReader:
     return PdfReader(buf)
 
 
-def build_signed_pdf(env: dict, original: bytes) -> bytes:
+def build_signed_pdf(env: dict, original: bytes, sealed: bool = False) -> bytes:
     """Original pages (stamped) + certificate + original attached."""
     filename = env["document_filename"]
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
@@ -279,7 +290,7 @@ def build_signed_pdf(env: dict, original: bytes) -> bytes:
             except Exception:
                 pass  # an odd page still goes in, just without the footer
 
-    for page in PdfReader(io.BytesIO(certificate_pdf(env, note))).pages:
+    for page in PdfReader(io.BytesIO(certificate_pdf(env, note, sealed))).pages:
         writer.add_page(page)
 
     writer.add_attachment(filename, original)
