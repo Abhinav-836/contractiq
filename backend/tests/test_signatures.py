@@ -303,6 +303,10 @@ async def test_signed_pdf_download(make_user, db, client, name, body, original_p
     r = await client.get(f"{API}/sign/{link_for(env, 'Priya Sharma')}/signed-pdf")
     assert r.status_code == 200 and r.content[:4] == b"%PDF"
 
+    # The whole PDF carries ContractIQ's digital seal, intact, and the certificate says so
+    assert "seals this whole PDF with a digital signature" in text
+    await _assert_sealed_and_intact(r.content)
+
 
 async def test_signed_pdf_needs_workspace_access(make_user, db, client):
     team, cid, alice, *_ = await setup_team(make_user, db)
@@ -311,3 +315,44 @@ async def test_signed_pdf_needs_workspace_access(make_user, db, client):
     mallory = await make_user("Mallory")
     assert (await mallory.get(f"{API}/signatures/{env['id']}/signed-pdf")).status_code == 404
     assert (await client.get(f"{API}/sign/not-a-token/signed-pdf")).status_code == 404
+
+
+async def _assert_sealed_and_intact(content: bytes):
+    import io
+    from pyhanko.pdf_utils.reader import PdfFileReader
+    from pyhanko.sign.validation import async_validate_pdf_signature
+    from pyhanko_certvalidator import ValidationContext
+
+    from modules.signatures.seal import SEAL_FIELD, _seal_identity
+
+    cert, _ = _seal_identity()
+    reader = PdfFileReader(io.BytesIO(content))
+    sigs = reader.embedded_signatures
+    assert [s.field_name for s in sigs] == [SEAL_FIELD]
+    status = await async_validate_pdf_signature(sigs[0], ValidationContext(trust_roots=[cert]))
+    assert status.intact and status.valid and status.trusted
+    assert status.coverage.name == "ENTIRE_FILE"
+
+
+async def test_tampered_signed_pdf_breaks_the_seal(make_user, db, client):
+    import io
+    from pyhanko.pdf_utils.reader import PdfFileReader
+    from pyhanko.sign.validation import async_validate_pdf_signature
+    from pyhanko_certvalidator import ValidationContext
+
+    from modules.signatures.seal import _seal_identity, seal_fingerprint
+
+    team, cid, alice, *_ = await setup_team(make_user, db)
+    env = (await send(alice, team, cid)).json()
+    await _complete(client, env)
+    r = await alice.get(f"{API}/signatures/{env['id']}/signed-pdf", ws=team)
+    assert r.status_code == 200
+    # Change one byte inside the signed range (the PDF header comment)
+    tampered = bytearray(r.content)
+    i = tampered.index(b"%PDF-") + 5
+    tampered[i + 2:i + 3] = b"9" if tampered[i + 2:i + 3] != b"9" else b"8"
+    sig = PdfFileReader(io.BytesIO(bytes(tampered))).embedded_signatures[0]
+    status = await async_validate_pdf_signature(sig, ValidationContext(trust_roots=[_seal_identity()[0]]))
+    assert not status.intact
+    # The sealing key is stable (derived from SECRET_KEY), so its fingerprint is too
+    assert len(seal_fingerprint()) == 64 and seal_fingerprint() == seal_fingerprint()

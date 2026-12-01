@@ -15,6 +15,8 @@ os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite+aio
 os.environ["LLM_PROVIDER"] = "mock"
 os.environ["APP_ENV"] = "development"
 os.environ["SEED_DEV_USER"] = "false"
+# Seal signed PDFs, but don't call the public timestamp service from tests.
+os.environ["PDF_TIMESTAMP_URL"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx  # noqa: E402
