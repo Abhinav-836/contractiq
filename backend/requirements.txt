@@ -22,6 +22,7 @@ python-multipart>=0.0.9
 aiofiles>=23.2.1
 pypdf>=4.3.0
 reportlab>=4.2.0
+pyhanko>=0.29.0,<0.30  # digital seal on signed PDFs (0.30+ needs Python 3.11)
 python-docx>=1.1.0
 
 # HTTP client
