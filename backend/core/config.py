@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     AI_REVIEWS_PER_USER_DAILY: int = 5
     AI_REVIEWS_DAILY_TOTAL: int = 200
 
+    # Digital seal on signed PDFs (modules/signatures/seal.py). The sealing key is
+    # derived from SECRET_KEY. The timestamp comes from a free RFC 3161 service;
+    # empty = seal without a timestamp.
+    PDF_SEAL_ENABLED: bool = True
+    PDF_TIMESTAMP_URL: Optional[str] = "http://timestamp.digicert.com"
+
     @property
     def allowed_origins_list(self) -> List[str]:
         # A trailing slash ("https://app.vercel.app/") never matches the browser's
