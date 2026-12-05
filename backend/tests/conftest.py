@@ -34,6 +34,19 @@ async def database():
     await engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limits(monkeypatch):
+    """
+    All tests share one client IP and create many users, so per-IP limits are
+    lifted here; tests/test_rate_limits.py turns them back on.
+    """
+    from core import rate_limit as rl
+    rl.reset_all()
+    for bucket in (rl.LOGIN_IP, rl.REGISTER_IP, rl.FORGOT_IP, rl.RESET_IP, rl.GOOGLE_IP):
+        monkeypatch.setattr(bucket, "limit", 1_000_000)
+    yield
+
+
 @pytest_asyncio.fixture(loop_scope="session")
 async def client():
     transport = httpx.ASGITransport(app=app)

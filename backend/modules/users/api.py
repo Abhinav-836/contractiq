@@ -1,6 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core import rate_limit as rl
 from core.config import settings
 from core.dependencies import get_db
 from core.security import create_access_token, hash_password, require_auth, verify_password
@@ -31,7 +32,10 @@ async def _send(db: AsyncSession, background: BackgroundTasks, outbox: Outbox) -
         background.add_task(deliver, outbox)
 
 
-@router.post("/register", response_model=TokenOut, status_code=201)
+@router.post(
+    "/register", response_model=TokenOut, status_code=201,
+    dependencies=[Depends(rl.limit(rl.REGISTER_IP, "Too many sign-ups from this network."))],
+)
 async def register(body: UserRegister, background: BackgroundTasks, db: AsyncSession = Depends(get_db)):
     repo = UserRepository(db)
     if await repo.exists(body.email):
@@ -45,8 +49,12 @@ async def register(body: UserRegister, background: BackgroundTasks, db: AsyncSes
     return out
 
 
-@router.post("/login", response_model=TokenOut)
+@router.post(
+    "/login", response_model=TokenOut,
+    dependencies=[Depends(rl.limit(rl.LOGIN_IP, "Too many sign-in attempts from this network."))],
+)
 async def login(body: UserLogin, db: AsyncSession = Depends(get_db)):
+    rl.check_login_email(body.email)
     repo = UserRepository(db)
     user = await repo.get_by_email(body.email)
     if user and not user.has_password:
@@ -54,13 +62,18 @@ async def login(body: UserLogin, db: AsyncSession = Depends(get_db)):
             401, "This account signs in with Google. Use \"Continue with Google\", or set a password with \"Forgot password\"."
         )
     if not user or not verify_password(body.password, user.hashed_password):
+        rl.record_login_failure(body.email)
         raise HTTPException(401, "Invalid email or password")
     if not user.is_active:
         raise HTTPException(403, "Account is disabled")
+    rl.clear_login_failures(body.email)
     return _token_out(user)
 
 
-@router.post("/google", response_model=GoogleTokenOut)
+@router.post(
+    "/google", response_model=GoogleTokenOut,
+    dependencies=[Depends(rl.limit(rl.GOOGLE_IP, "Too many sign-in attempts from this network."))],
+)
 async def google_sign_in(body: GoogleLogin, db: AsyncSession = Depends(get_db)):
     """
     Sign in (or sign up) with the ID token from Google's button.
@@ -203,7 +216,10 @@ async def resend_verification(
 
 # ── Password reset ─────────────────────────────────────────────────────────
 
-@router.post("/forgot-password", status_code=202)
+@router.post(
+    "/forgot-password", status_code=202,
+    dependencies=[Depends(rl.limit(rl.FORGOT_IP, "Too many reset requests from this network."))],
+)
 async def forgot_password(body: ForgotPassword, background: BackgroundTasks, db: AsyncSession = Depends(get_db)):
     """
     Always answers the same way, whether or not the address has an account,
@@ -228,7 +244,10 @@ async def check_reset_link(token: str, db: AsyncSession = Depends(get_db)):
     return {"email": user.email}
 
 
-@router.post("/reset-password", response_model=TokenOut)
+@router.post(
+    "/reset-password", response_model=TokenOut,
+    dependencies=[Depends(rl.limit(rl.RESET_IP, "Too many attempts from this network."))],
+)
 async def reset_password(body: ResetPassword, background: BackgroundTasks, db: AsyncSession = Depends(get_db)):
     """Sets the new password and signs the person in."""
     row, user = await account.consume(db, body.token, account.RESET)
