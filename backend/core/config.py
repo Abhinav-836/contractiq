@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     DEBUG: bool = True
     SECRET_KEY: str = "dev-secret-change-in-production"
+    # Password for owner-only endpoints such as /api/v1/llm/status (send as
+    # "Authorization: Bearer <ADMIN_TOKEN>"). Empty = those endpoints answer 404.
+    ADMIN_TOKEN: str = ""
     ALLOWED_ORIGINS: str = "http://localhost:3000,http://localhost:5173"
 
     # Database - SQLite for dev, Postgres for prod

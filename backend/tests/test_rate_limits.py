@@ -49,3 +49,28 @@ async def test_window_expires():
     assert w.hit("a") is not None
     w._hits["a"] = type(w._hits["a"])([t - 61 for t in w._hits["a"]])
     assert w.hit("a") is None
+
+
+async def test_llm_status_is_owner_only(client, monkeypatch):
+    from core.config import settings
+    monkeypatch.setattr(settings, "ADMIN_TOKEN", "")
+    assert (await client.get("/api/v1/llm/status")).status_code == 404
+
+    monkeypatch.setattr(settings, "ADMIN_TOKEN", "owner-secret")
+    assert (await client.get("/api/v1/llm/status")).status_code == 404
+    assert (await client.get("/api/v1/llm/status", headers={"Authorization": "Bearer nope"})).status_code == 404
+    r = await client.get("/api/v1/llm/status", headers={"Authorization": "Bearer owner-secret"})
+    assert r.status_code == 200 and "primary" in r.json()
+
+    # Health no longer tells strangers which AI model is used
+    h = (await client.get("/health")).json()
+    assert h["status"] == "healthy" and "llm_model" not in h and "environment" not in h
+
+
+async def test_admin_token_guessing_is_locked(client, monkeypatch):
+    from core.config import settings
+    monkeypatch.setattr(settings, "ADMIN_TOKEN", "owner-secret")
+    for _ in range(rl.ADMIN_FAILS_IP.limit):
+        await client.get("/api/v1/llm/status", headers={"Authorization": "Bearer guess"})
+    r = await client.get("/api/v1/llm/status", headers={"Authorization": "Bearer owner-secret"})
+    assert r.status_code == 429

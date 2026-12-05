@@ -83,10 +83,12 @@ REGISTER_IP = SlidingWindow(5, 60 * 60)
 FORGOT_IP = SlidingWindow(10, 60 * 60)
 RESET_IP = SlidingWindow(15, 15 * 60)
 GOOGLE_IP = SlidingWindow(30, 15 * 60)
+# Wrong admin tokens per IP (owner-only endpoints)
+ADMIN_FAILS_IP = SlidingWindow(10, 60 * 60)
 # Failed passwords per account, so guessing one account from many IPs is slow too
 LOGIN_FAILS_EMAIL = SlidingWindow(10, 15 * 60)
 
-ALL = (LOGIN_IP, REGISTER_IP, FORGOT_IP, RESET_IP, GOOGLE_IP, LOGIN_FAILS_EMAIL)
+ALL = (LOGIN_IP, REGISTER_IP, FORGOT_IP, RESET_IP, GOOGLE_IP, LOGIN_FAILS_EMAIL, ADMIN_FAILS_IP)
 
 
 def limit(bucket: SlidingWindow, message: str):
@@ -115,3 +117,24 @@ def clear_login_failures(email: str) -> None:
 def reset_all() -> None:
     for bucket in ALL:
         bucket.reset()
+
+
+async def require_admin(request: Request) -> None:
+    """
+    FastAPI dependency for owner-only endpoints. Without ADMIN_TOKEN set they
+    answer 404, as if they didn't exist. 10 wrong tokens per IP per hour, then 429.
+    """
+    import hmac
+    from core.config import settings
+
+    expected = settings.ADMIN_TOKEN
+    if not expected:
+        raise HTTPException(status_code=404, detail="Not Found")
+    ip = ip_of(request)
+    wait = ADMIN_FAILS_IP.retry_after(ip)
+    if wait:
+        raise _too_many(wait, "Too many wrong admin tokens.")
+    given = (request.headers.get("authorization") or "").removeprefix("Bearer ").strip()
+    if not hmac.compare_digest(given.encode(), expected.encode()):
+        ADMIN_FAILS_IP.hit(ip)
+        raise HTTPException(status_code=404, detail="Not Found")

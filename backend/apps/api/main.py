@@ -1,9 +1,10 @@
 # apps/api/main.py
-from fastapi import FastAPI, Response
+from fastapi import Depends, FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from apps.api.lifespan import lifespan
 from apps.api.routes import api_router
 from core.config import settings
+from core.rate_limit import require_admin
 import time
 
 
@@ -48,14 +49,11 @@ def create_app() -> FastAPI:
             "timestamp": time.time(),
             "service": "contractiq-backend",
             "version": "1.0.0",
-            "environment": settings.APP_ENV,
-            "llm_provider": settings.effective_llm_provider,
-            "llm_model": settings.OLLAMA_MODEL if settings.LLM_PROVIDER == "ollama" else "N/A"
         }
 
-    @app.get("/api/v1/llm/status")
+    @app.get("/api/v1/llm/status", dependencies=[Depends(require_admin)], include_in_schema=False)
     async def llm_status():
-        """Get current LLM provider status and fallback chain"""
+        """Owner only: which AI providers and models are set up (needs ADMIN_TOKEN)."""
         from ai.llm.router import get_llm_client, get_fallback_clients
         
         primary = get_llm_client()
